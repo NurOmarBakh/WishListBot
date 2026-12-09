@@ -92,3 +92,28 @@ async def test_regenerate_code(db):
     new = await db.regenerate_code(1)
     assert new != user.friend_code
     assert await db.get_user_by_code(user.friend_code) is None
+
+
+async def test_old_db_gets_salary_column(tmp_path):
+    import aiosqlite
+
+    from bot.db import Database
+
+    path = str(tmp_path / "old.db")
+    async with aiosqlite.connect(path) as conn:  # база без колонки monthly_salary
+        await conn.execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, birthday TEXT,"
+            " currency TEXT NOT NULL, friend_code TEXT NOT NULL UNIQUE, hourly_rate REAL,"
+            " remind_days_before INTEGER NOT NULL DEFAULT 7, created_at TEXT NOT NULL)"
+        )
+        await conn.execute(
+            "INSERT INTO users VALUES (1, 'Аня', NULL, 'KZT', 'WISH-AAAA', 2000, 7, 'x')"
+        )
+        await conn.commit()
+    db = Database(path)
+    await db.connect()
+    user = await db.get_user(1)
+    assert user.hourly_rate == 2000 and user.monthly_salary is None
+    await db.update_user(1, monthly_salary=400000, hourly_rate=None)
+    assert (await db.get_user(1)).monthly_salary == 400000
+    await db.close()

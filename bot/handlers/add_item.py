@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards as kbs
 from bot.db import Database, User
-from bot.formatting import LIST_NAME, draft_text, verdict_summary, work_hours
+from bot.formatting import LIST_NAME, draft_text, verdict_summary, work_cost
 from bot.handlers.common import respond
 from bot.handlers.friends import add_by_code, notify_subscribers
 from bot.parsing import normalize_url, parse_friend_code, parse_price
@@ -197,11 +197,14 @@ async def _show_question(cb: CallbackQuery, state: FSMContext, db: Database, use
         return
     text = f"<b>Вопрос {idx + 1} из {len(ids)}</b>\n\n{escape(q.text)}"
     if q.kind == "work_hours":
-        hours = work_hours(data["draft"].get("price"), user.hourly_rate)
-        if hours:
-            text += f"\n\n⏱ {hours} при твоей ставке."
+        cost = work_cost(data["draft"].get("price"), user)
+        if cost:
+            text += f"\n\n⏱ {cost}."
         else:
-            text += "\n\n<i>Укажи цену и ставку в час (⚙️ Настройки), и бот посчитает сам.</i>"
+            text += (
+                "\n\n<i>Укажи цену и доход (⚙️ Настройки → 💼 Доход: зарплата или ставка),"
+                " и бот посчитает сам.</i>"
+            )
     await respond(cb, text, kbs.question_keyboard(q))
 
 

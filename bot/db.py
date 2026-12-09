@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
     currency TEXT NOT NULL,
     friend_code TEXT NOT NULL UNIQUE,
     hourly_rate REAL,
+    -- зарплата в месяц; используется вместо hourly_rate, если указана
+    monthly_salary REAL,
     remind_days_before INTEGER NOT NULL DEFAULT 7,
     created_at TEXT NOT NULL
 );
@@ -70,7 +72,9 @@ CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id, status, list);
 CREATE INDEX IF NOT EXISTS idx_questions_user ON questions(user_id, position);
 """
 
-USER_FIELDS = {"name", "birthday", "currency", "hourly_rate", "remind_days_before"}
+USER_FIELDS = {
+    "name", "birthday", "currency", "hourly_rate", "monthly_salary", "remind_days_before",
+}
 ITEM_FIELDS = {"title", "price", "url", "photo_id", "category", "priority", "list"}
 QUESTION_FIELDS = {"text", "buy_answer", "dont_answer", "enabled"}
 
@@ -92,6 +96,7 @@ class User:
     friend_code: str
     hourly_rate: float | None
     remind_days_before: int
+    monthly_salary: float | None = None
 
 
 @dataclass
@@ -131,6 +136,7 @@ def _user(row) -> User:
         friend_code=row["friend_code"],
         hourly_rate=row["hourly_rate"],
         remind_days_before=row["remind_days_before"],
+        monthly_salary=row["monthly_salary"],
     )
 
 
@@ -154,8 +160,16 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA foreign_keys = ON")
         await self._conn.executescript(SCHEMA)
+        await self._add_missing_columns()
         await self._migrate_question_texts()
         await self._conn.commit()
+
+    async def _add_missing_columns(self) -> None:
+        # Базы, созданные до появления колонки, получают её при запуске.
+        async with self.conn.execute("PRAGMA table_info(users)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        if "monthly_salary" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN monthly_salary REAL")
 
     async def _migrate_question_texts(self) -> None:
         # Только нетронутые стандартные вопросы: «Нет» за покупку → «Да» за покупку.

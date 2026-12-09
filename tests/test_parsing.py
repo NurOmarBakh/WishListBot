@@ -78,3 +78,19 @@ def test_money_and_hours():
     assert plural(1, "день", "дня", "дней") == "день"
     assert plural(3, "день", "дня", "дней") == "дня"
     assert plural(11, "день", "дня", "дней") == "дней"
+
+
+def test_salary_cost():
+    from bot.formatting import salary_cost
+
+    # 50 000 из 400 000 = 12,5% = 2,625 рабочего дня (21 день в месяце)
+    assert salary_cost(50000, 400000) == "≈ 2,6 рабочего дня · 13% зарплаты"
+    assert salary_cost(400000 / 21 * 5, 400000) == "≈ 5 рабочих дней · 24% зарплаты"
+    assert salary_cost(400000 / 21, 400000) == "≈ 1 рабочий день · 5% зарплаты"
+    # меньше дня — в часах
+    assert salary_cost(5000, 400000) == "≈ 2,1 ч работы · 1% зарплаты"
+    assert salary_cost(500, 400000) == "≈ 13 мин работы · меньше 1% зарплаты"
+    # дороже зарплаты
+    assert salary_cost(1_000_000, 400000) == "≈ 2,5 мес. зарплаты"
+    assert salary_cost(None, 400000) is None
+    assert salary_cost(5000, None) is None

@@ -165,3 +165,46 @@ async def test_remind_presets_and_custom(db, state):
     assert (await db.get_user(1)).remind_days_before == 14
     assert "за 14 дней" in all_texts(ok)
     assert await state.get_state() is None
+
+
+async def test_income_salary_replaces_rate(db, state):
+    from bot.formatting import item_card
+    from bot.handlers import settings
+
+    user = await db.create_user(1, "Аня", "KZT")
+    await settings.ask_value(make_callback("s:hourly_rate"), state)
+    await settings.typed_value(make_message("2000"), db, user, state)
+    assert (await db.get_user(1)).hourly_rate == 2000
+
+    await settings.ask_value(make_callback("s:monthly_salary"), state)
+    bad = make_message("много")
+    await settings.typed_value(bad, db, user, state)
+    assert "400 000" in all_texts(bad)
+    await settings.typed_value(make_message("400к"), db, user, state)
+    user = await db.get_user(1)
+    assert user.monthly_salary == 400000 and user.hourly_rate is None
+
+    item = await db.get_item(await db.add_item(1, "wish", "Наушники", price=50000))
+    assert "2,6 рабочего дня · 13% зарплаты" in item_card(item, user, (0, 0))
+
+    screen = make_callback("s:income")
+    await settings.show_income(screen, user, state)
+    assert "зарплата 400 000 ₸/мес" in all_texts(screen.message)
+
+    await settings.clear_income(make_callback("s:income:clear"), db, user)
+    user = await db.get_user(1)
+    assert user.monthly_salary is None and user.hourly_rate is None
+
+
+async def test_work_question_uses_salary(db, state):
+    await db.create_user(1, "Аня", "KZT")
+    await db.update_user(1, monthly_salary=400000)
+    user = await db.get_user(1)
+    for q in await db.list_questions(1):
+        if q.kind != "work_hours":
+            await db.update_question(q.id, enabled=0)
+    await state.update_data(draft={"title": "Наушники", "price": 50000, "priority": 2})
+    await state.set_state(AddItem.draft)
+    cb = make_callback("d:quiz")
+    await add_item.start_quiz(cb, state, db, user)
+    assert "2,6 рабочего дня · 13% зарплаты" in all_texts(cb.message)

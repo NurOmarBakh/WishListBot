@@ -1,6 +1,7 @@
 """Тексты сообщений. Всё в HTML-разметке Telegram, пользовательский ввод экранируется."""
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from bot.db import Item, User
@@ -48,16 +49,67 @@ def money(value: float | None, currency: str) -> str:
     return f"{num} {CURRENCY_SYMBOLS.get(currency, currency)}"
 
 
+# Для зарплаты: сколько рабочих дней и часов в месяце (5-дневка по 8 часов).
+WORK_DAYS_PER_MONTH = 21
+HOURS_PER_DAY = 8
+
+
+def _round(x: float, digits: int = 0) -> float:
+    """Привычное округление: 12,5 → 13 (встроенный round даёт 12)."""
+    q = Decimal(1).scaleb(-digits)
+    return float(Decimal(repr(x)).quantize(q, rounding=ROUND_HALF_UP))
+
+
+def _short(x: float) -> str:
+    """1 знак после запятой для малых чисел: 2.62 → '2,6', 3.0 → '3', 14.6 → '15'."""
+    if x >= 10:
+        return str(int(_round(x)))
+    return str(_round(x, 1)).replace(".", ",").removesuffix(",0")
+
+
 def work_hours(price: float | None, hourly_rate: float | None) -> str | None:
     if not price or not hourly_rate:
         return None
     hours = price / hourly_rate
     if hours < 1:
-        return f"≈ {round(hours * 60)} мин работы"
-    if hours < 10:
-        h = round(hours, 1)
-        return f"≈ {str(h).replace('.', ',').removesuffix(',0')} ч работы"
-    return f"≈ {round(hours)} ч работы"
+        return f"≈ {max(1, int(_round(hours * 60)))} мин работы"
+    return f"≈ {_short(hours)} ч работы"
+
+
+def salary_cost(price: float | None, salary: float | None) -> str | None:
+    """'≈ 2,6 рабочего дня · 13% зарплаты' — для тех, кто получает оклад."""
+    if not price or not salary:
+        return None
+    share = price / salary
+    if share >= 1:
+        return f"≈ {_short(share)} мес. зарплаты"
+    pct = share * 100
+    pct_text = f"{int(_round(pct))}% зарплаты" if pct >= 1 else "меньше 1% зарплаты"
+    days = share * WORK_DAYS_PER_MONTH
+    if days < 1:
+        hours = work_hours(price, salary / (WORK_DAYS_PER_MONTH * HOURS_PER_DAY))
+        return f"{hours} · {pct_text}"
+    d = _short(days)
+    if "," in d:
+        unit = "рабочего дня"
+    else:
+        unit = plural(int(d), "рабочий день", "рабочих дня", "рабочих дней")
+    return f"≈ {d} {unit} · {pct_text}"
+
+
+def work_cost(price: float | None, user: User) -> str | None:
+    """Цена вещи во времени работы: по зарплате, если она указана, иначе по ставке."""
+    if user.monthly_salary:
+        return salary_cost(price, user.monthly_salary)
+    return work_hours(price, user.hourly_rate)
+
+
+def income_human(user: User) -> str:
+    if user.monthly_salary:
+        return f"зарплата {money(user.monthly_salary, user.currency)}/мес"
+    if user.hourly_rate:
+        return f"ставка {money(user.hourly_rate, user.currency)}/ч"
+    return "не указан"
 
 
 def birthday_human(birthday: str | None) -> str:
@@ -122,7 +174,7 @@ def item_card(item: Item, user: User, counts: tuple[int, int]) -> str:
     lines = [f"<b>{escape(item.title)}</b>"]
     if item.price is not None:
         price = money(item.price, user.currency)
-        hours = work_hours(item.price, user.hourly_rate)
+        hours = work_cost(item.price, user)
         lines.append(f"💰 {price}" + (f" ({hours})" if hours else ""))
     if item.url:
         lines.append(f'🔗 <a href="{escape(item.url, quote=True)}">ссылка</a>')
@@ -143,7 +195,7 @@ def draft_text(draft: dict, user: User) -> str:
     lines = ["<b>Новая вещь</b>", f"Название: {escape(draft['title'])}"]
     if draft.get("price") is not None:
         price = money(draft["price"], user.currency)
-        hours = work_hours(draft["price"], user.hourly_rate)
+        hours = work_cost(draft["price"], user)
         lines.append(f"Цена: {price}" + (f" ({hours})" if hours else ""))
     if draft.get("url"):
         lines.append(f"Ссылка: {escape(draft['url'])}")
@@ -247,13 +299,12 @@ def remind_human(days: int) -> str:
 
 
 def profile_text(user: User) -> str:
-    rate = money(user.hourly_rate, user.currency) + "/ч" if user.hourly_rate else "не указана"
     remind = remind_human(user.remind_days_before)
     return (
         "⚙️ <b>Настройки</b>\n\n"
         f"Имя: {escape(user.name)}\n"
         f"День рождения: {birthday_human(user.birthday)}\n"
         f"Валюта: {user.currency} ({CURRENCY_SYMBOLS.get(user.currency, user.currency)})\n"
-        f"Ставка в час: {rate}\n"
+        f"Доход: {income_human(user)}\n"
         f"Напоминать о ДР друзей: {remind}"
     )

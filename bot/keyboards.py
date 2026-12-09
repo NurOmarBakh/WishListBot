@@ -168,9 +168,17 @@ def share_keyboard(bot_username: str, code: str) -> InlineKeyboardMarkup:
 def settings_keyboard() -> InlineKeyboardMarkup:
     return kb(
         [btn("Имя", "s:name"), btn("День рождения", "s:birthday")],
-        [btn("Валюта", "s:currency"), btn("Ставка в час", "s:hourly_rate")],
+        [btn("Валюта", "s:currency"), btn("💼 Доход", "s:income")],
         [btn("Напоминать о ДР за…", "s:remind")],
         [btn("📝 Вопросы", "qs:list")],
+    )
+
+
+def income_choice(has_income: bool) -> InlineKeyboardMarkup:
+    return kb(
+        [btn("💼 Зарплата в месяц", "s:monthly_salary"), btn("⏱ Ставка в час", "s:hourly_rate")],
+        [btn("🗑 Убрать доход", "s:income:clear")] if has_income else [],
+        [btn("« Настройки", "menu:settings")],
     )
 
 

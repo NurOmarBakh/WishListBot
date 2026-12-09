@@ -9,7 +9,16 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards as kbs
 from bot.db import Database, Question, User
-from bot.formatting import MAX_REMIND_DAYS, birthday_human, profile_text, remind_human
+from bot.formatting import (
+    MAX_REMIND_DAYS,
+    WORK_DAYS_PER_MONTH,
+    birthday_human,
+    income_human,
+    profile_text,
+    remind_human,
+    salary_cost,
+    work_hours,
+)
 from bot.handlers.common import cb_int, respond
 from bot.parsing import parse_birthday, parse_price
 from bot.states import Settings
@@ -19,11 +28,18 @@ router = Router(name="settings")
 PROMPTS = {
     "name": "Как тебя зовут?",
     "birthday": "Дата рождения в формате <b>ДД.ММ</b> (год можно не писать). «-» — убрать.",
+    "monthly_salary": (
+        "Какая у тебя зарплата в месяц (на руки)? Например: <b>400 000</b> или <b>400к</b>.\n"
+        "Бот будет показывать, сколько рабочих дней стоит вещь и какая это доля зарплаты "
+        f"(считаю {WORK_DAYS_PER_MONTH} рабочий день в месяце)."
+    ),
     "hourly_rate": (
-        "Сколько ты зарабатываешь в час? Бот будет показывать, сколько часов работы стоит вещь.\n"
-        "«-» — убрать."
+        "Сколько ты зарабатываешь в час? Например: <b>3000</b>.\n"
+        "Бот будет показывать, сколько часов работы стоит вещь."
     ),
 }
+# Доход — что-то одно: зарплата или ставка. Новое значение сбрасывает другое.
+INCOME_FIELDS = ("monthly_salary", "hourly_rate")
 
 
 def build_router() -> Router:
@@ -37,12 +53,39 @@ async def show_settings(
                   answer_callback=answer_callback)
 
 
-@router.callback_query(F.data.in_({"s:name", "s:birthday", "s:hourly_rate"}))
+@router.callback_query(F.data.in_({"s:name", "s:birthday", "s:monthly_salary", "s:hourly_rate"}))
 async def ask_value(cb: CallbackQuery, state: FSMContext) -> None:
     field = cb.data.split(":")[1]
     await state.set_state(Settings.value)
     await state.update_data(field=field)
-    await respond(cb, PROMPTS[field], kbs.kb([kbs.btn("« Отмена", "menu:settings")]))
+    back = "s:income" if field in INCOME_FIELDS else "menu:settings"
+    await respond(cb, PROMPTS[field], kbs.kb([kbs.btn("« Отмена", back)]))
+
+
+@router.callback_query(F.data == "s:income")
+async def show_income(cb: CallbackQuery, user: User, state: FSMContext) -> None:
+    await state.clear()
+    example = (
+        f"Пример: вещь за 50 000 при зарплате 400 000 — "
+        f"«{salary_cost(50000, 400000)}»; при ставке 2 000/ч — «{work_hours(50000, 2000)}»."
+    )
+    await respond(
+        cb,
+        "💼 <b>Доход</b>\n\n"
+        f"Сейчас: <b>{income_human(user)}</b>.\n\n"
+        "Нужен для вопроса «Сколько мне работать, чтобы за неё заплатить?» и карточек вещей: "
+        "бот переводит цену во время работы. Укажи что-то одно — зарплату или ставку. "
+        "Друзья это не видят.\n\n"
+        f"<i>{example}</i>",
+        kbs.income_choice(bool(user.monthly_salary or user.hourly_rate)),
+    )
+
+
+@router.callback_query(F.data == "s:income:clear")
+async def clear_income(cb: CallbackQuery, db: Database, user: User) -> None:
+    await db.update_user(user.id, monthly_salary=None, hourly_rate=None)
+    await cb.answer("Доход убран")
+    await show_settings(cb, await db.get_user(user.id), answer_callback=False)
 
 
 @router.message(Settings.value, F.text)
@@ -63,12 +106,14 @@ async def typed_value(message: Message, db: Database, user: User, state: FSMCont
         await db.update_user(user.id, birthday=value)
         if value:
             await message.answer(f"День рождения: {birthday_human(value)} 🎂")
-    elif field == "hourly_rate":
+    elif field in INCOME_FIELDS:
         value = None if clear else parse_price(text)
         if value is None and not clear:
-            await message.answer("Напиши число, например <b>3000</b>.")
+            example = "400 000" if field == "monthly_salary" else "3000"
+            await message.answer(f"Напиши число, например <b>{example}</b>.")
             return
-        await db.update_user(user.id, hourly_rate=value)
+        other = "hourly_rate" if field == "monthly_salary" else "monthly_salary"
+        await db.update_user(user.id, **{field: value, other: None})
     elif field == "remind":
         if not text.isdigit() or int(text) > MAX_REMIND_DAYS:
             await message.answer(f"Напиши целое число от 0 до {MAX_REMIND_DAYS}, например <b>14</b>.")
