@@ -1,0 +1,19 @@
+# окружение и секреты
+.venv/
+.env
+
+# база и логи
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+
+# кэши Python и тестов
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# редакторы
+.vscode/
+.idea/
